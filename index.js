@@ -43,35 +43,20 @@ const STAFF_ROLE_ID = process.env.STAFF_ROLE_ID;
 const TICKET_CATEGORY_ID = process.env.TICKET_CATEGORY_ID;
 const TRANSCRIPT_CHANNEL_ID = process.env.TRANSCRIPT_CHANNEL_ID || '';
 
-// Roblox website verification settings.
+// Roblox website verification settings. The website must be reachable over HTTPS.
 const ROBLOX_GROUP_ID = String(process.env.ROBLOX_GROUP_ID || '10043606');
 const ROBLOX_OAUTH_CLIENT_ID = process.env.ROBLOX_OAUTH_CLIENT_ID || '';
 const ROBLOX_OAUTH_CLIENT_SECRET = process.env.ROBLOX_OAUTH_CLIENT_SECRET || '';
 const ROBLOX_REDIRECT_URI = process.env.ROBLOX_REDIRECT_URI || '';
-const VERIFY_BASE_URL = (
-  process.env.VERIFY_BASE_URL ||
-  (ROBLOX_REDIRECT_URI ? new URL(ROBLOX_REDIRECT_URI).origin : '')
-).replace(/\/$/, '');
+const VERIFY_BASE_URL = (process.env.VERIFY_BASE_URL || (ROBLOX_REDIRECT_URI ? new URL(ROBLOX_REDIRECT_URI).origin : '')).replace(/\/$/, '');
 const VERIFY_PORT = Number(process.env.VERIFY_PORT || process.env.PORT || 3000);
 const VERIFIED_ROLE_NAME = process.env.VERIFIED_ROLE_NAME || 'Verified';
-
-// /verify is restricted to these four Discord channels.
+// Only allow /verify in the channel IDs listed in VERIFY_CHANNEL_IDS (.env).
 const VERIFY_CHANNEL_IDS = new Set(
-  String(
-    process.env.VERIFY_CHANNEL_IDS ||
-    '1531129195374186648,1586561458957713489,1586560606453112964,1586558649990389913'
-  )
-    .split(',')
-    .map(id => id.trim())
-    .filter(id => /^\d+$/.test(id))
+  String(process.env.VERIFY_CHANNEL_IDS || '1531129195374186648,1586561458957713489,1586560606453112964,1586558649990389913')
+    .split(',').map(id => id.trim()).filter(id => /^\d+$/.test(id))
 );
-
-const VERIFY_ENABLED = Boolean(
-  ROBLOX_OAUTH_CLIENT_ID &&
-  ROBLOX_OAUTH_CLIENT_SECRET &&
-  ROBLOX_REDIRECT_URI &&
-  VERIFY_BASE_URL
-);
+const VERIFY_ENABLED = Boolean(ROBLOX_OAUTH_CLIENT_ID && ROBLOX_OAUTH_CLIENT_SECRET && ROBLOX_REDIRECT_URI && VERIFY_BASE_URL);
 
 const REGISTER_COMMANDS =
   String(process.env.REGISTER_COMMANDS || 'true').toLowerCase() === 'true';
@@ -121,7 +106,7 @@ const applicationSessions = new Map();
 
 // ======================================================
 // ROBLOX WEBSITE VERIFICATION
-// OAuth proves account ownership; usernames alone are never trusted.
+// OAuth 2.0 + OpenID Connect proves account ownership; usernames alone are never trusted.
 // ======================================================
 
 function loadVerifiedLinks() {
@@ -130,18 +115,9 @@ function loadVerifiedLinks() {
       fs.writeFileSync(ROBLOX_LINKS_FILE, '{}', 'utf8');
       return;
     }
-
-    const data = JSON.parse(
-      fs.readFileSync(ROBLOX_LINKS_FILE, 'utf8')
-    );
-
-    for (const [discordId, record] of Object.entries(data)) {
-      verifiedLinks.set(discordId, record);
-    }
-
-    console.log(
-      `Loaded ${verifiedLinks.size} Roblox verification record(s).`
-    );
+    const data = JSON.parse(fs.readFileSync(ROBLOX_LINKS_FILE, 'utf8'));
+    for (const [discordId, record] of Object.entries(data)) verifiedLinks.set(discordId, record);
+    console.log(`Loaded ${verifiedLinks.size} Roblox verification record(s).`);
   } catch (error) {
     console.error('Could not load roblox-links.json:', error);
   }
@@ -150,13 +126,7 @@ function loadVerifiedLinks() {
 function saveVerifiedLinks() {
   try {
     const tempFile = `${ROBLOX_LINKS_FILE}.tmp`;
-
-    fs.writeFileSync(
-      tempFile,
-      JSON.stringify(Object.fromEntries(verifiedLinks), null, 2),
-      'utf8'
-    );
-
+    fs.writeFileSync(tempFile, JSON.stringify(Object.fromEntries(verifiedLinks), null, 2), 'utf8');
     fs.renameSync(tempFile, ROBLOX_LINKS_FILE);
   } catch (error) {
     console.error('Could not save roblox-links.json:', error);
@@ -165,99 +135,48 @@ function saveVerifiedLinks() {
 
 function htmlEscape(value) {
   return String(value ?? '').replace(/[&<>"']/g, character => ({
-    '&': '&amp;',
-    '<': '&lt;',
-    '>': '&gt;',
-    '"': '&quot;',
-    "'": '&#39;'
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
   })[character]);
 }
 
 function verificationPage(title, message, success = false) {
   const colour = success ? '#287d45' : '#6F2DA8';
-
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${htmlEscape(title)}</title><style>body{font-family:Arial,sans-serif;background:#f6f3f9;color:#241b2c;margin:0;display:grid;min-height:100vh;place-items:center}.card{background:#fff;border:1px solid #e5deeb;border-radius:14px;padding:28px;max-width:560px;margin:20px;box-shadow:0 8px 30px #241b2c12}h1{color:${colour};margin-top:0}p{line-height:1.6;overflow-wrap:anywhere}.brand{color:#6F2DA8;font-weight:bold}</style></head><body><main class="card"><p class="brand">✦ Premier Inn Verification</p><h1>${htmlEscape(title)}</h1><p>${htmlEscape(message)}</p><p>You can close this page and return to Discord.</p></main></body></html>`;
 }
 
-function sendVerificationPage(
-  response,
-  status,
-  title,
-  message,
-  success = false
-) {
-  response.writeHead(status, {
-    'Content-Type': 'text/html; charset=utf-8',
-    'Cache-Control': 'no-store',
-    'X-Content-Type-Options': 'nosniff',
-    'Referrer-Policy': 'no-referrer'
-  });
-
+function sendVerificationPage(response, status, title, message, success = false) {
+  response.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' });
   response.end(verificationPage(title, message, success));
 }
 
 function verifyConfigurationProblem() {
-  if (!VERIFY_ENABLED) {
-    return 'Website verification is not configured yet. Please contact a server administrator.';
-  }
-
-  if (!/^\d+$/.test(ROBLOX_GROUP_ID)) {
-    return 'The Roblox group ID is invalid. Please contact a server administrator.';
-  }
-
+  if (!VERIFY_ENABLED) return 'Website verification is not configured yet. Please contact a server administrator.';
+  if (!/^\d+$/.test(ROBLOX_GROUP_ID)) return 'The Roblox group ID is invalid. Please contact a server administrator.';
   return null;
 }
 
 async function fetchJson(url, options = {}) {
-  const response = await fetch(url, {
-    ...options,
-    signal: AbortSignal.timeout(15000)
-  });
-
+  const response = await fetch(url, { ...options, signal: AbortSignal.timeout(15000) });
   const raw = await response.text();
   let data;
-
-  try {
-    data = raw ? JSON.parse(raw) : {};
-  } catch {
-    data = { raw };
-  }
-
+  try { data = raw ? JSON.parse(raw) : {}; } catch { data = { raw }; }
   if (!response.ok) {
-    const message =
-      data?.message ||
-      data?.error_description ||
-      data?.error ||
-      `HTTP ${response.status}`;
-
-    throw new Error(
-      `Request to ${new URL(url).hostname} failed: ${message}`
-    );
+    const message = data?.message || data?.error_description || data?.error || `HTTP ${response.status}`;
+    throw new Error(`Request to ${new URL(url).hostname} failed: ${message}`);
   }
-
   return data;
 }
 
 async function getRobloxGroupMembership(robloxUserId) {
-  const data = await fetchJson(
-    `https://groups.roblox.com/v2/users/${encodeURIComponent(robloxUserId)}/groups/roles`
-  );
-
+  const data = await fetchJson(`https://groups.roblox.com/v2/users/${encodeURIComponent(robloxUserId)}/groups/roles`);
   const memberships = Array.isArray(data.data) ? data.data : [];
-
-  const membership = memberships.find(
-    item => String(item?.group?.id) === ROBLOX_GROUP_ID
-  );
-
+  const membership = memberships.find(item => String(item?.group?.id) === ROBLOX_GROUP_ID);
   if (!membership) return null;
-
   return {
     groupId: String(membership.group.id),
     groupName: membership.group.name || `Group ${ROBLOX_GROUP_ID}`,
     roleId: String(membership.role?.id || ''),
     roleName: String(membership.role?.name || 'Member'),
-    rank: Number.isFinite(Number(membership.role?.rank))
-      ? Number(membership.role.rank)
-      : null
+    rank: Number.isFinite(Number(membership.role?.rank)) ? Number(membership.role.rank) : null
   };
 }
